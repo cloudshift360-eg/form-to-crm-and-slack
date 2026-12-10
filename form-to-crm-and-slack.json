@@ -1,0 +1,87 @@
+{
+  "name": "Form to CRM and Slack",
+  "nodes": [
+    {
+      "parameters": {
+        "formTitle": "Talk to us",
+        "formDescription": "Tell us what you need and we will get back to you.",
+        "formFields": {
+          "values": [
+            { "fieldLabel": "Full name", "requiredField": true },
+            { "fieldLabel": "Work email", "fieldType": "email", "requiredField": true },
+            { "fieldLabel": "Company" },
+            { "fieldLabel": "What do you need help with?", "fieldType": "textarea" }
+          ]
+        },
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "f3b30000-0001-4a1b-9c1d-000000000001",
+      "name": "Form Trigger",
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.2,
+      "position": [0, 0],
+      "notes": "Serves the form at the node's production URL. Field labels become the incoming JSON keys."
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Tidy the submission so the CRM and Slack steps get predictable fields.\nconst results = [];\n\nfor (const item of $input.all()) {\n  const j = item.json;\n  const fullName = String(j['Full name'] || '').trim();\n  const email = String(j['Work email'] || '').trim().toLowerCase();\n  const company = String(j['Company'] || '').trim();\n  const message = String(j['What do you need help with?'] || '').trim();\n\n  const parts = fullName.split(/\\s+/).filter(Boolean);\n\n  results.push({\n    json: {\n      full_name: fullName || email,\n      first_name: parts.length ? parts[0] : '',\n      last_name: parts.length > 1 ? parts.slice(1).join(' ') : '',\n      email: email,\n      company: company,\n      message: message,\n      submitted_at: new Date().toISOString()\n    }\n  });\n}\n\nreturn results;"
+      },
+      "id": "f3b30000-0002-4a1b-9c1d-000000000002",
+      "name": "Normalise Submission",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [220, 0],
+      "notes": "Splits the name, lowercases the email and keeps the message text."
+    },
+    {
+      "parameters": {
+        "resource": "contact",
+        "operation": "upsert",
+        "email": "={{ $json.email }}",
+        "additionalFields": {
+          "firstname": "={{ $json.first_name }}",
+          "lastname": "={{ $json.last_name }}",
+          "company": "={{ $json.company }}"
+        }
+      },
+      "id": "f3b30000-0003-4a1b-9c1d-000000000003",
+      "name": "Upsert CRM Contact",
+      "type": "n8n-nodes-base.hubspot",
+      "typeVersion": 2.2,
+      "position": [440, 0],
+      "notes": "REPLACE_WITH_YOUR_HUBSPOT_CREDENTIAL. Upsert keys on the email address, so a repeated submission updates the same contact instead of creating a duplicate."
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "post",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_SLACK_CHANNEL_ID",
+          "mode": "id"
+        },
+        "text": "=New form submission: {{ $('Normalise Submission').item.json.full_name }} <{{ $('Normalise Submission').item.json.email }}>\nCompany: {{ $('Normalise Submission').item.json.company || 'not given' }}\n\n{{ $('Normalise Submission').item.json.message || '(no message)' }}",
+        "otherOptions": {}
+      },
+      "id": "f3b30000-0004-4a1b-9c1d-000000000004",
+      "name": "Notify Slack",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [660, 0],
+      "notes": "REPLACE_WITH_YOUR_SLACK_CREDENTIAL. Set the channel id the message should land in."
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Form Trigger": { "main": [[{ "node": "Normalise Submission", "type": "main", "index": 0 }]] },
+    "Normalise Submission": { "main": [[{ "node": "Upsert CRM Contact", "type": "main", "index": 0 }]] },
+    "Upsert CRM Contact": { "main": [[{ "node": "Notify Slack", "type": "main", "index": 0 }]] }
+  },
+  "active": false,
+  "settings": { "executionOrder": "v1" },
+  "meta": { "templateCredsSetupCompleted": false },
+  "tags": []
+}
